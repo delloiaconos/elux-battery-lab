@@ -17,14 +17,14 @@ from battery_cycler.service_config import (
 
 def run(
     path: Path,
-    sum_id_override: str | None = None,
+    smu_id_override: str | None = None,
     output_file_override: Path | None = None,
 ) -> None:
     parser = load_ini(path, ("mqtt", "logger"))
     values = parser["logger"]
-    identity = (
-        validate_smu_id(sum_id_override, path)
-        if sum_id_override is not None
+    smu_id = (
+        validate_smu_id(smu_id_override, path)
+        if smu_id_override is not None
         else smu_id(parser, "logger", path)
     )
     if output_file_override is not None:
@@ -35,8 +35,8 @@ def run(
         output = Path(required(values, "output-file", path)).expanduser()
         if not output.is_absolute():
             output = (path.expanduser().resolve().parent / output).resolve()
-    topic = f"smu/{identity}/measurements"
-    client_id = values.get("client-id", f"battery-cycler-logger-{identity}")
+    topic = f"smu/{smu_id}/measurements"
+    client_id = values.get("client-id", f"battery-cycler-logger-{smu_id}")
     bus = MqttBus(mqtt_settings(parser, path), client_id, [topic])
     try:
         bus.connect()
@@ -90,7 +90,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("configs/logger.ini"))
     parser.add_argument(
-        "--sum-id", "--smu-id", dest="sum_id",
+        "--smu-id",
         help="override the SMU topic ID from the logger INI",
     )
     parser.add_argument(
@@ -99,7 +99,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
-        run(args.config, args.sum_id, args.output_file)
+        run(args.config, args.smu_id, args.output_file)
         return 0
     except (ConfigurationError, MqttDependencyError, OSError, ConnectionError, TimeoutError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

@@ -57,12 +57,12 @@ The test manager accepts --step-file to override the profile in its INI:
 python test_manager.py --step-file profiles/cycle.csv
 ~~~
 
-The logger accepts --sum-id (also --smu-id) to override the topic ID and
+The logger accepts --smu-id to override the topic ID and
 --output-file to choose a CSV destination. A relative output-file argument is
 resolved from the current working directory:
 
 ~~~bash
-python measurement_logger.py --sum-id 02 --output-file output/cycle-02.csv
+python measurement_logger.py --smu-id 02 --output-file output/cycle-02.csv
 ~~~
 
 The test profile, logger output, and SMU topic ID can be overridden without
