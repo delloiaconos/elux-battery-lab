@@ -27,16 +27,23 @@ def _format_elapsed(seconds: float) -> str:
     return f"{int(hours):02d}:{int(minutes):02d}:{seconds:06.3f}"
 
 
-def _run_step(
-    client: ScpiClient,
-    writer: csv.writer,
+def run_step(
+    client,
+    writer: csv.writer | None,
     output_file,
     config: AppConfig,
     step: TestStep,
     phase_id: int,
     run_started_at: float,
+    *,
+    emit_console: bool = True,
 ) -> None:
-    applied_compliance = configure_step(client, config, step)
+    remote_configure = getattr(client, "configure_step", None)
+    applied_compliance = (
+        remote_configure(config, step)
+        if remote_configure is not None
+        else configure_step(client, config, step)
+    )
     print(
         f"[{_format_elapsed(time.monotonic() - run_started_at)}] "
         f"Step {phase_id}: mode={step.mode}, duration={step.duration:g} s"
@@ -68,21 +75,25 @@ def _run_step(
         if now < next_sample_at:
             time.sleep(next_sample_at - now)
 
-        measurement = measure(client, mode)
+        remote_measure = getattr(client, "measure", None)
+        measurement = remote_measure(mode) if remote_measure is not None else measure(client, mode)
         sampled_at = time.monotonic()
         timestamp = f"{time.time():.3f}"
-        writer.writerow(
-            (
-                timestamp,
-                phase_id,
-                measurement.state,
-                f"{measurement.current:.12g}",
-                f"{measurement.voltage:.12g}",
+        if writer is not None:
+            writer.writerow(
+                (
+                    timestamp,
+                    phase_id,
+                    measurement.state,
+                    f"{measurement.current:.12g}",
+                    f"{measurement.voltage:.12g}",
+                )
             )
-        )
-        output_file.flush()
-        print(
-            json.dumps(
+        if output_file is not None:
+            output_file.flush()
+        if emit_console:
+            print(
+                json.dumps(
                 {
                     "time": round(sampled_at - run_started_at, 3),
                     "timestamp": float(timestamp),
@@ -92,9 +103,9 @@ def _run_step(
                     "voltage": measurement.voltage,
                 },
                 separators=(",", ":"),
-                allow_nan=False,
+                    allow_nan=False,
+                )
             )
-        )
 
         if mode in {"CURR", "VOLT"} and step.duration >= 0.0:
             tripped = measurement.state in {"VLIM", "ILIM"}
@@ -164,8 +175,13 @@ def _run_step(
                               else config.current_compliance)
                     ),
                 )
-                configure_step(client, config, limit_step)
-                mode = "CSWL" if mode == "VOLT" else "VSWL"
+                next_mode = "CSWL" if mode == "VOLT" else "VSWL"
+                remote_configure = getattr(client, "configure_step", None)
+                if remote_configure is not None:
+                    remote_configure(config, limit_step, measurement_state=next_mode)
+                else:
+                    configure_step(client, config, limit_step)
+                mode = next_mode
                 limit_started_at = time.monotonic()
                 print(
                     f"Step {phase_id}: {mode}, source={limit:.9g}",
@@ -175,6 +191,9 @@ def _run_step(
         next_sample_at = max(
             next_sample_at + config.sampling_time, time.monotonic()
         )
+
+
+_run_step = run_step  # compatibility for callers that used the previous private name
 
 
 def testing(
@@ -204,7 +223,7 @@ def testing(
                     file=sys.stderr,
                 )
                 break
-            _run_step(
+            run_step(
                 client, writer, output_file, config, step, phase_id, run_started_at
             )
 
