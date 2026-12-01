@@ -59,6 +59,8 @@ def run(config: SmuServiceConfig) -> None:
     bus = MqttBus(config.mqtt, config.client_id, [commands_topic, heartbeat_topic])
     instrument = None
     mode: str | None = None
+    tags: object | None = None
+    has_tags = False
     phase_id: int | None = None
     sequence = 0
     run_id = uuid.uuid4().hex
@@ -130,6 +132,9 @@ def run(config: SmuServiceConfig) -> None:
                         )
                         applied = configure_step(instrument, config.device, step)
                         mode = measurement_state
+                        if "tags" in message:
+                            tags = message["tags"]
+                            has_tags = True
                         phase_id = (
                             int(message["phase_id"])
                             if message.get("phase_id") is not None
@@ -140,6 +145,7 @@ def run(config: SmuServiceConfig) -> None:
                             "type": "command_ack", "request_id": request_id,
                             "ok": True, "mode": mode, "sequence": sequence,
                             "applied_compliance": applied,
+                            **({"tags": tags} if has_tags else {}),
                         })
                     elif action == "shutdown":
                         bus.publish(status_topic, {
@@ -157,13 +163,16 @@ def run(config: SmuServiceConfig) -> None:
             if mode is not None and now >= next_sample:
                 sample = measure(instrument, mode)
                 sequence += 1
-                bus.publish(measurements_topic, {
+                measurement_message = {
                     "type": "measurement", "run_id": run_id,
                     "sequence": sequence, "idphase": phase_id,
                     "timestamp": time.time(),
                     "state": sample.state, "current": sample.current,
                     "voltage": sample.voltage,
-                })
+                }
+                if has_tags:
+                    measurement_message["tags"] = tags
+                bus.publish(measurements_topic, measurement_message)
                 next_sample = now + config.device.sampling_time
     finally:
         # Local shutdown is attempted even when MQTT is disconnected.

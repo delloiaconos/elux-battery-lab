@@ -69,6 +69,20 @@ The test profile, logger output, and SMU topic ID can be overridden without
 editing their INI files. MQTT broker settings still come from each service's
 configuration.
 
+Attach arbitrary JSON metadata to the run with --tags. The value is included
+in each configuration command and copied by the SMU manager into measurement
+messages:
+
+~~~bash
+python test_manager.py --tags '{"campaign":"cycling-2026","cell":"A03"}'
+~~~
+
+The logger stores the JSON value compactly in a tags column. If --tags is not
+provided, that field is left blank. The output CSV header is
+timestamp,idphase,state,current,voltage,tags. Existing five-column logger CSVs
+are migrated with blank tags for historical rows; for other CSV schemas, choose
+a new output-file path.
+
 The test manager waits for the matching SMU to report ready. It then executes
 the configured profile. At completion or on a handled error/interruption, it
 asks the SMU manager to shut down. Stop a standalone logger with Ctrl+C.
@@ -92,8 +106,8 @@ are:
 Messages use JSON and QoS 1. The SMU manager publishes measurements at the
 sampling-time interval in its INI. Measurement records contain run_id,
 sequence, timestamp (Unix seconds), idphase, state, current (A), and voltage
-(V). The logger writes the existing result columns:
-timestamp,idphase,state,current,voltage.
+(V), with the optional tags JSON value. The logger writes
+timestamp,idphase,state,current,voltage,tags.
 
 The MQTT mqtt-timeout setting bounds broker acknowledgment waits for
 published messages and sets the MQTT keepalive interval. If the broker cannot

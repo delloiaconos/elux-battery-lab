@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -13,6 +16,46 @@ from battery_cycler.mqtt_transport import MqttBus, MqttDependencyError
 from battery_cycler.service_config import (
     load_ini, mqtt_settings, required, smu_id, validate_smu_id,
 )
+
+LOGGER_COLUMNS = (*OUTPUT_COLUMNS, "tags")
+
+
+def prepare_output_file(output: Path) -> None:
+    """Create the logger schema, or migrate the previous five-column CSV."""
+    if not output.exists() or output.stat().st_size == 0:
+        return
+    with output.open("r", encoding="utf-8", newline="") as stream:
+        rows = list(csv.reader(stream))
+    header = tuple(rows[0]) if rows else ()
+    if header == LOGGER_COLUMNS:
+        return
+    if header != OUTPUT_COLUMNS:
+        raise ConfigurationError(
+            f"{output}: unsupported CSV header; expected "
+            f"{','.join(LOGGER_COLUMNS)}"
+        )
+    if any(len(row) != len(OUTPUT_COLUMNS) for row in rows[1:]):
+        raise ConfigurationError(f"{output}: malformed legacy CSV row")
+
+    file_mode = output.stat().st_mode
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", newline="", dir=output.parent,
+            prefix=f".{output.name}.", suffix=".tmp", delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            writer = csv.writer(temporary)
+            writer.writerow(LOGGER_COLUMNS)
+            for row in rows[1:]:
+                writer.writerow((*row, ""))
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.chmod(temporary_path, file_mode & 0o777)
+        os.replace(temporary_path, output)
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
 
 
 def run(
@@ -41,10 +84,11 @@ def run(
     try:
         bus.connect()
         output.parent.mkdir(parents=True, exist_ok=True)
+        prepare_output_file(output)
         with output.open("a", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
             if output.stat().st_size == 0:
-                writer.writerow(OUTPUT_COLUMNS)
+                writer.writerow(LOGGER_COLUMNS)
                 stream.flush()
             recently_seen: set[tuple[str, int]] = set()
             print(f"Logging {topic} to {output}", file=sys.stderr)
@@ -69,6 +113,11 @@ def run(
                         str(message["state"]),
                         f"{float(message['current']):.12g}",
                         f"{float(message['voltage']):.12g}",
+                        json.dumps(
+                            message["tags"], separators=(",", ":"),
+                            ensure_ascii=False, allow_nan=False,
+                        )
+                        if "tags" in message else "",
                     )
                 except (KeyError, TypeError, ValueError) as exc:
                     print(f"Ignoring invalid measurement: {exc}", file=sys.stderr)

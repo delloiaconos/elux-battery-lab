@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import signal
 import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from battery_cycler.core.models import AppConfig, ConfigurationError, InstrumentError, Measurement
@@ -28,6 +29,8 @@ class TestServiceConfig:
     startup_timeout: float
     command_timeout: float
     client_id: str
+    tags: object | None = None
+    has_tags: bool = False
 
 
 class MqttSmu:
@@ -71,6 +74,8 @@ class MqttSmu:
     ) -> float | None:
         request = {"action": "configure", "mode": step.mode, "phase_id": self.phase_id}
         request["measurement_state"] = measurement_state or step.mode
+        if self.config.has_tags:
+            request["tags"] = self.config.tags
         if step.mode != "MEAS":
             request.update(source=step.source, compliance=step.compliance)
         ack = self._request(request)
@@ -108,6 +113,16 @@ class MqttSmu:
 
 def _sigterm_to_interrupt(_signum, _frame) -> None:
     raise KeyboardInterrupt
+
+
+def _parse_tags(value: str) -> object:
+    def reject_non_json_constant(constant: str):
+        raise ValueError(f"{constant} is not valid JSON")
+
+    try:
+        return json.loads(value, parse_constant=reject_non_json_constant)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(f"--tags must be valid JSON: {exc}") from exc
 
 
 def load_config(
@@ -197,9 +212,17 @@ def main() -> int:
         "--step-file", type=Path,
         help="override the profile CSV path from the test INI",
     )
+    parser.add_argument(
+        "--tags", type=_parse_tags,
+        default=argparse.SUPPRESS,
+        help="free-form JSON value attached to test commands and measurements",
+    )
     args = parser.parse_args()
     try:
-        run(load_config(args.config, args.step_file))
+        config = load_config(args.config, args.step_file)
+        if hasattr(args, "tags"):
+            config = replace(config, tags=args.tags, has_tags=True)
+        run(config)
         return 0
     except (ConfigurationError, InstrumentError, MqttDependencyError, OSError, ConnectionError, TimeoutError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
